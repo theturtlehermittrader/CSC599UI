@@ -1,9 +1,10 @@
 //+------------------------------------------------------------------+
 //|                                              tree599_Context.mqh  |
 //|                                                                   |
-//|   tree599 v5.1 - broker / account context and the OnInit guards.  |
+//|   tree599 v5.2 - broker / account context and the OnInit guards.  |
 //|   NFR-2 (broker constraints), NFR-3 (hedging only),               |
-//|   NFR-4 (instance isolation), NFR-6 (timeframes), NFR-11 (stamp). |
+//|   NFR-4 (instance isolation), NFR-6 (timeframes), NFR-11 (stamp), |
+//|   NFR-14 (the engine version pinned into the stamp).              |
 //|                                                                   |
 //|   Copyright 2026, OGHENEKOHWO, Oghenevwoke Oghenemaro             |
 //+------------------------------------------------------------------+
@@ -107,7 +108,15 @@ string T599_TFName(const ENUM_TIMEFRAMES tf)
   }
 
 //+------------------------------------------------------------------+
-//| NFR-11 : the identity stamp, logged once at init.                 |
+//| NFR-11d : the identity stamp, logged once at init.                |
+//|                                                                   |
+//| AMENDED v5.2.  NFR-14c requires the pinned market structure       |
+//| engine version to appear here, so that the coupling between this  |
+//| EA and a separately compiled indicator is visible in every        |
+//| session's audit trail rather than inferred.  The instrumentation  |
+//| version rides alongside it for the same reason: it can be revised |
+//| without implying an algorithm change, so the reader of a log has  |
+//| to be told which one produced the data.                           |
 //+------------------------------------------------------------------+
 string T599_IdentityStamp(const string sym, const long magic,
                           const ENUM_TIMEFRAMES entryTF,
@@ -119,7 +128,9 @@ string T599_IdentityStamp(const string sym, const long magic,
           " | magic "  + IntegerToString(magic) +
           " | entry "  + T599_TFName(entryTF) +
           " | regime " + T599_TFName(regimeTF) +
-          " | account " + (hedging ? "HEDGING" : "NETTING"));
+          " | engine " + T599_MS_VERSION +
+          " | instr "  + T599_INSTR_VERSION +
+          " | " + (hedging ? "hedging OK" : "NETTING"));
   }
 
 #endif // TREE599_CONTEXT_MQH

@@ -1,7 +1,7 @@
 //+------------------------------------------------------------------+
 //|                                                tree599_Panel.mqh  |
 //|                                                                   |
-//|   tree599 v5.1 - on-chart status panel (NFR-8).                   |
+//|   tree599 v5.2 - on-chart status panel (NFR-8).                   |
 //|                                                                   |
 //|   OBJ_RECTANGLE_LABEL background + OBJ_LABEL lines.  Not          |
 //|   Comment(), which any other EA or script on the chart can        |
@@ -18,7 +18,14 @@
 
 #include "tree599_Defs.mqh"
 
-#define T599_PANEL_LINES  12
+//--- DEFECT FIXED v5.2.  v5.1 declared 12 lines while DrawLive() wrote
+//--- up to line 15, and SetLine() silently discards any index at or
+//--- above the cap - so the risk, breaker and bar-time rows never
+//--- appeared on any v5.1 chart.  v5.2 adds four more rows (the bias
+//--- on both timeframes, the routing, the pinned engine version and
+//--- the instrumentation line, per NFR-8b/8c and BLD Part A), so the
+//--- cap is raised and the writer is now bounds-checked out loud.
+#define T599_PANEL_LINES  20
 
 //+------------------------------------------------------------------+
 class CPanel
@@ -126,7 +133,20 @@ bool CPanel::Create(const long magic, const int x, const int y, const int w)
 //+------------------------------------------------------------------+
 void CPanel::SetLine(const int i, const string txt, const color c)
   {
-   if(i < 0 || i >= T599_PANEL_LINES) return;
+   if(i < 0 || i >= T599_PANEL_LINES)
+     {
+      //--- fail loud rather than silently dropping a row, which is how
+      //--- the v5.1 defect survived a full build unnoticed.
+      static bool warned = false;
+      if(!warned)
+        {
+         warned = true;
+         Print("[", T599_NAME, "][NFR-8] panel line ", i,
+               " is outside the ", T599_PANEL_LINES,
+               "-line panel and was DISCARDED. Raise T599_PANEL_LINES.");
+        }
+      return;
+     }
    m_text[i] = txt;
    m_col[i]  = c;
   }

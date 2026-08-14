@@ -1,13 +1,18 @@
 //+------------------------------------------------------------------+
 //|                                                 tree599_Risk.mqh  |
 //|                                                                   |
-//|   tree599 v5.1 - position sizing (ALG-6) and the daily drawdown   |
+//|   tree599 v5.2 - position sizing (ALG-6) and the daily drawdown   |
 //|   circuit breaker (ALG-19).                                       |
 //|                                                                   |
 //|   ALG-6a : one sizing function, two stop-distance definitions.    |
 //|            Risk is a pure percentage of CURRENT equity on every   |
 //|            trade.  The v3.5 equity-tier ladder is gone, and there |
 //|            is no separate max-risk cap layered on top.            |
+//|                                                                   |
+//|   UNCHANGED in v5.2.  Sizing reads the actual fill-to-stop        |
+//|   distance the caller supplies and knows nothing about where that |
+//|   distance came from, so replacing the fractal detector with the  |
+//|   engine changes the inputs to this module and none of its logic. |
 //|                                                                   |
 //|   Copyright 2026, OGHENEKOHWO, Oghenevwoke Oghenemaro             |
 //+------------------------------------------------------------------+

@@ -1,7 +1,7 @@
 //+------------------------------------------------------------------+
 //|                                              tree599_Persist.mqh  |
 //|                                                                   |
-//|   tree599 v5.1 - state persistence (NFR-1, NFR-5).                |
+//|   tree599 v5.2 - state persistence (NFR-1g, NFR-5).               |
 //|                                                                   |
 //|   NFR-1 draws a clean line: whatever can be RECOMPUTED is         |
 //|   recomputed (the H1 latch, by replay), and whatever can be READ  |
@@ -17,10 +17,20 @@
 //|      adopt_<ticket> ALG-15: this breakout unit is now pyramid     |
 //|                     unit 1.  MT5 cannot rewrite a position        |
 //|                     comment, so adoption cannot live there.       |
-//|      m5*            ALG-14: the ranging-mode swing-confirmation   |
-//|                     progress.  Pure EA state, nowhere else.       |
 //|      day*           ALG-19: the day's opening equity and whether  |
 //|                     the breaker has already tripped today.        |
+//|                                                                   |
+//|   RETIRED v5.2.  The m5* keys are gone.  They carried the ALG-14  |
+//|   mode-switch state machine's progress - the two-consecutive-     |
+//|   swing test, the pivot, and the re-arm timestamp - and that      |
+//|   machine is retired in full.  Routing inside a ranging regime    |
+//|   now follows the entry-timeframe engine bias, which is published |
+//|   rather than accumulated, so there is nothing left to persist.   |
+//|   NFR-1g reduces the persisted set to exactly three things: the   |
+//|   1.5R gate anchor, the adoption flag, and the daily breaker.     |
+//|                                                                   |
+//|   The instrumentation persists NOTHING through this module.  Its  |
+//|   continuity across restarts is by CSV append alone (BLD Part A). |
 //|                                                                   |
 //|   Copyright 2026, OGHENEKOHWO, Oghenevwoke Oghenemaro             |
 //+------------------------------------------------------------------+
@@ -76,6 +86,48 @@ public:
    string            KeySL(const ulong t)    const { return("sl_"    + IntegerToString((long)t)); }
    string            KeyAdopt(const ulong t) const { return("adopt_" + IntegerToString((long)t)); }
 
+   //--- Amendment A3 : the take profit is written ONCE and never moved.
+   //--- This marks the attempt, not the success, so a unit whose target
+   //--- was refused at the stops level (A4) is not retried on every
+   //--- tick for the rest of its life.
+   string            KeyTP(const ulong t)    const { return("tp_"    + IntegerToString((long)t)); }
+
+   //--- ALG-16 trail snapshots, one per unit.  psar0 and struct0 are the
+   //--- member reference levels frozen at fill (A.2); lockR is the
+   //--- monotone locked-profit high the R-ladder ratchet must never emit
+   //--- below (B.3.1).  Persisted so the trail survives a terminal
+   //--- restart mid-trade rather than re-snapshotting against a market
+   //--- that has already moved - which would defeat the eligibility gate.
+   string            KeyPsar0(const ulong t)   const { return("ps0_"  + IntegerToString((long)t)); }
+   string            KeyStruct0(const ulong t) const { return("st0_"  + IntegerToString((long)t)); }
+   string            KeyLockR(const ulong t)   const { return("lck_"  + IntegerToString((long)t)); }
+
+   //+---------------------------------------------------------------+
+   //| Migration.  A terminal upgraded from v5.1 in place still holds |
+   //| that build's mode-state keys, and CleanOrphans() would never   |
+   //| touch them: it only sweeps sl_ and adopt_ against live         |
+   //| tickets, so an m5* key has no ticket to be orphaned from and   |
+   //| would sit in the global-variable table for ever.  Removing     |
+   //| them once, at initialisation, keeps the namespace honest -     |
+   //| every key present after this call is a key v5.2 actually uses. |
+   //+---------------------------------------------------------------+
+   void              PurgeLegacy(void)
+     {
+      string legacy[] = { "m5on", "m5dir", "m5pivot", "m5rearm" };
+      int n = 0;
+
+      for(int i = 0; i < ArraySize(legacy); i++)
+        {
+         const string nm = m_prefix + legacy[i];
+         if(GlobalVariableCheck(nm)) { GlobalVariableDel(nm); n++; }
+        }
+
+      if(n > 0)
+         T599_Log(m_magic, "NFR-1g", "removed " + IntegerToString(n) +
+                  " retired v5.1 mode-state key(s). The ALG-14 mode-switch state machine " +
+                  "is retired; routing now follows the published entry-timeframe bias.");
+     }
+
    //+---------------------------------------------------------------+
    //| Drop keys for tickets that are no longer open.  Without this   |
    //| the terminal's global-variable table grows without bound over  |
@@ -93,7 +145,12 @@ public:
          if(StringFind(nm, m_prefix) != 0) continue;
 
          const string k = StringSubstr(nm, StringLen(m_prefix));
-         if(StringFind(k, "sl_") != 0 && StringFind(k, "adopt_") != 0) continue;
+         if(StringFind(k, "sl_")    != 0 &&
+            StringFind(k, "adopt_") != 0 &&
+            StringFind(k, "tp_")    != 0 &&
+            StringFind(k, "ps0_")   != 0 &&
+            StringFind(k, "st0_")   != 0 &&
+            StringFind(k, "lck_")   != 0) continue;
 
          const int    us = StringFind(k, "_");
          const ulong  tk = (ulong)StringToInteger(StringSubstr(k, us + 1));

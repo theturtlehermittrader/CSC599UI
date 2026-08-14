@@ -1,12 +1,20 @@
 //+------------------------------------------------------------------+
 //|                                               tree599_Broker.mqh  |
 //|                                                                   |
-//|   tree599 v5.1 - execution layer.                                 |
+//|   tree599 v5.2 - execution layer.                                 |
 //|   ALG-7  every selection, modification, deletion and close        |
 //|          filters on magic AND symbol.  Magic alone is never       |
 //|          sufficient anywhere in this codebase - that was the      |
 //|          v3.5 gap, and it is closed here, once, for every caller. |
-//|   ALG-18 volume floor on partial and full closes.                 |
+//|   ALG-18 RETIRED v5.2.  No rule in v5.1 or v5.2 ever issued a     |
+//|          partial close - every exit is a full stop-out, a full    |
+//|          target fill, or a full force-close under ALG-17a.  The   |
+//|          clause and the code path it guarded are both removed,    |
+//|          not left dormant (schedule of retirements, item vii).    |
+//|   A2-A4 Amendment A take profit: derived from the ACTUAL fill-to- |
+//|          stop distance, so it can only be applied AFTER a fill.   |
+//|          Set once, never moved.  On a stops-level conflict the    |
+//|          unit gets NO target at all rather than a clamped one.    |
 //|   NFR-2  broker constraints: stops level, freeze level, volume    |
 //|          min/step/max, margin.  On a stops-level conflict the EA  |
 //|          ABSTAINS.  It does not manufacture a level the broker    |
@@ -68,7 +76,13 @@ public:
                                  const double tp, const string comment, ulong &ticket);
    bool              SetPositionStop(const ulong ticket, const double sl, const double tp);
    bool              ClosePositionFull(const ulong ticket);
-   bool              ClosePositionPartial(const ulong ticket, const double vol);
+
+   //--- Amendment A.  Separate from SetPositionStop because a target is
+   //--- written ONCE at fill and a stop is rewritten on every ratchet;
+   //--- routing both through one call invites the trail to move a
+   //--- target that A3 says never moves.
+   bool              SetPositionTarget(const ulong ticket, const double tp);
+   bool              TargetDistanceOK(const int dir, const double refPrice, const double tp) const;
 
    string            LastError(void) { return(IntegerToString(m_trade.ResultRetcode()) + " " +
                                               m_trade.ResultRetcodeDescription()); }
@@ -358,40 +372,58 @@ bool CBroker::ClosePositionFull(const ulong ticket)
   }
 
 //+------------------------------------------------------------------+
-//| ALG-18 : volume floor.  If the computed portion is at or below    |
-//| the symbol minimum, close the whole position instead of leaving   |
-//| an unclosable remnant behind.                                     |
-//|                                                                   |
-//| NOTE: v5.1 has no rule that ISSUES a partial close - the v3.5     |
-//| partial-at-target behaviour was dropped and every exit is now a   |
-//| full stop-out or a full force-close.  The guard is implemented    |
-//| because ALG-18 requires it and because any future partial-close   |
-//| rule must route through it.  See the accompanying notes.          |
+//| Amendment A4 : a target must clear the stops level from the       |
+//| CURRENT market price, exactly as a stop must.                     |
 //+------------------------------------------------------------------+
-bool CBroker::ClosePositionPartial(const ulong ticket, const double vol)
+bool CBroker::TargetDistanceOK(const int dir, const double refPrice, const double tp) const
+  {
+   if(tp <= 0.0) return(false);
+   if(dir > 0 && tp <= refPrice) return(false);        // a long target sits ABOVE
+   if(dir < 0 && tp >= refPrice) return(false);
+   return(MathAbs(tp - refPrice) >= StopsDistance());
+  }
+
+//+------------------------------------------------------------------+
+//| Amendment A2 / A4 : write the take profit once, at fill.          |
+//|                                                                   |
+//| The existing stop is read back from the position and rewritten    |
+//| unchanged, because PositionModify sets both fields together and   |
+//| passing 0.0 for the stop would DELETE it.  That is the one way    |
+//| this call could do harm, so it is done explicitly rather than     |
+//| relying on the caller to supply the right stop.                   |
+//|                                                                   |
+//| On a stops-level conflict the unit gets no target at all.  A4 is  |
+//| explicit that the target is not clamped to the boundary: a        |
+//| clamped target is a level the strategy never chose, and the same  |
+//| abstention rule already governs every stop in this class.         |
+//+------------------------------------------------------------------+
+bool CBroker::SetPositionTarget(const ulong ticket, const double tp)
   {
    if(!SelectPosition(ticket)) return(false);
 
-   const double total = PositionGetDouble(POSITION_VOLUME);
-   const double want  = NormalizeVolume(vol);
+   const int    type = (int)PositionGetInteger(POSITION_TYPE);
+   const int    dir  = (type == POSITION_TYPE_BUY ? T599_BULL : T599_BEAR);
+   const double sl   = PositionGetDouble(POSITION_SL);
+   const double ref  = (dir > 0 ? Bid() : Ask());
+   const double t    = NormalizeDouble(tp, m_ctx.digits);
 
-   if(want <= m_ctx.minVol || want >= total || want <= 0.0)
+   if(!TargetDistanceOK(dir, ref, t))
      {
-      T599_Log(m_magic, "ALG-18", "partial volume " + DoubleToString(vol, 2) +
-               " is at or below the symbol floor - closing #" +
-               IntegerToString((long)ticket) + " entirely.");
-      return(ClosePositionFull(ticket));
+      T599_Log(m_magic, "A4", "ABSTAIN: target " + DoubleToString(t, m_ctx.digits) +
+               " for #" + IntegerToString((long)ticket) + " is within " +
+               IntegerToString(m_ctx.stopsLevel) + " points of the market at " +
+               DoubleToString(ref, m_ctx.digits) +
+               ". The unit runs with NO target rather than a clamped one, and rides its trail.");
+      return(false);
      }
 
-   const double remainder = NormalizeVolume(total - want);
-   if(remainder < m_ctx.minVol)
+   if(!m_trade.PositionModify(ticket, sl, t))
      {
-      T599_Log(m_magic, "ALG-18", "the REMAINDER would fall below the symbol floor - closing #" +
-               IntegerToString((long)ticket) + " entirely.");
-      return(ClosePositionFull(ticket));
+      T599_Log(m_magic, "A2", "target REJECTED on #" + IntegerToString((long)ticket) +
+               ": " + LastError());
+      return(false);
      }
-
-   return(m_trade.PositionClosePartial(ticket, want));
+   return(true);
   }
 
 #endif // TREE599_BROKER_MQH

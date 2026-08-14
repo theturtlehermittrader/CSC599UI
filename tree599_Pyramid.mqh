@@ -1,7 +1,7 @@
 //+------------------------------------------------------------------+
 //|                                              tree599_Pyramid.mqh  |
 //|                                                                   |
-//|   tree599 v5.1 - pyramid manager (ALG-12, ALG-15).                |
+//|   tree599 v5.2 - pyramid manager (ALG-12, ALG-15, Amendment A).   |
 //|                                                                   |
 //|   Owns the unit registry: who we hold, in which direction, at     |
 //|   what R, and which of them is still an un-adopted breakout unit. |
@@ -72,6 +72,9 @@ public:
    double            GateProgressR(const int dir, const double px) const;
 
    void              Adopt(const ulong ticket);                                  // ALG-15
+
+   //--- Amendment A.  Called from the tick layer straight after Refresh().
+   void              ApplyTargets(const double takeProfitR);
   };
 
 //+------------------------------------------------------------------+
@@ -389,6 +392,67 @@ void CPyramid::Adopt(const ulong ticket)
    T599_Log(m_magic, "ALG-15b", "ADOPTED #" + IntegerToString((long)ticket) +
             " as pyramid unit 1. It keeps its 1.5-ATR stop as the floor and joins the " +
             "three-logic trailing ensemble. Ratchet-only, so adoption can only tighten it.");
+  }
+
+//+------------------------------------------------------------------+
+//| Amendment A2 / A3 : apply the take profit ONCE, at fill.          |
+//|                                                                   |
+//| It has to live here rather than in the entry layer because the    |
+//| target is measured off the ACTUAL fill-to-stop distance, and a    |
+//| trend unit's fill price is unknown until the broker fills the     |
+//| resting pending order - which can happen at any tick, on any bar. |
+//| This class is already the place that notices a ticket for the     |
+//| first time, so it is the place that can act on the fill promptly  |
+//| rather than at the next bar close.                                |
+//|                                                                   |
+//| Two exclusions, both deliberate:                                  |
+//|                                                                   |
+//|   - Un-adopted BREAKOUT units are skipped. They already carry the |
+//|     ALG-13d target derived from InpRangeRR, attached at market    |
+//|     entry, and a position has exactly one target. The two inputs  |
+//|     govern disjoint sets of units, which is what allows A5 and    |
+//|     ALG-15c to coexist rather than contradict.                    |
+//|                                                                   |
+//|   - Un-anchored units are skipped. Without a recoverable initial  |
+//|     stop there is no R to multiply, and inventing one would put a |
+//|     target at a price the strategy never chose. Abstain over      |
+//|     invent, exactly as the 1.5R gate does with the same unit.     |
+//|                                                                   |
+//| The marker records the ATTEMPT. A target refused at the stops     |
+//| level (A4) is not retried, because A3 fixes the target at fill    |
+//| and a later retry would place it from a different market price -  |
+//| which is moving it.                                               |
+//+------------------------------------------------------------------+
+void CPyramid::ApplyTargets(const double takeProfitR)
+  {
+   if(takeProfitR <= 0.0) return;                 // A1 : 0.0 is the inert default
+
+   for(int i = 0; i < ArraySize(m_units); i++)
+     {
+      Unit u = m_units[i];
+
+      if(u.isRange)          continue;            // ALG-13d governs these
+      if(!u.anchored)        continue;            // no R, no target
+      if(u.currentTP > 0.0)  continue;            // already has one
+      if(m_ps.Has(m_ps.KeyTP(u.ticket))) continue;
+
+      const double R = MathAbs(u.entryPrice - u.initialSL);
+      if(R <= 0.0) continue;
+
+      const double tp = (u.dir > 0 ? u.entryPrice + takeProfitR * R
+                                   : u.entryPrice - takeProfitR * R);
+
+      m_ps.Set(m_ps.KeyTP(u.ticket), 1.0);        // mark BEFORE trying: one attempt only
+
+      if(m_brk.SetPositionTarget(u.ticket, tp))
+        {
+         m_units[i].currentTP = tp;
+         T599_Log(m_magic, "A2", "target set on #" + IntegerToString((long)u.ticket) + " " +
+                  T599_DirToString(u.dir) + " at " + DoubleToString(tp, _Digits) +
+                  "  (" + DoubleToString(takeProfitR, 2) + "R off the actual fill-to-stop " +
+                  "distance of " + DoubleToString(R, _Digits) + "). Set once; never moved.");
+        }
+     }
   }
 
 #endif // TREE599_PYRAMID_MQH
